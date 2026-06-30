@@ -1,0 +1,64 @@
+name: Build & Release Nova Desktop
+
+# Runs in this PUBLIC repo, where GitHub Actions minutes are FREE and unlimited
+# (private repos consume paid minutes — this sidesteps that entirely).
+#
+# It pulls the Nova Desktop source from the PRIVATE voxera-web repo using a
+# read-only token (SOURCE_TOKEN), builds the macOS + Windows installers, and
+# publishes them — plus the auto-update metadata (latest.yml / latest-mac.yml) —
+# as a Release in THIS repo. Publishing uses the built-in GITHUB_TOKEN (it can
+# write Releases here), so no extra publish token is needed.
+#
+# Run it from the Actions tab → "Build & Release Nova Desktop" → Run workflow.
+# The version comes from nova-desktop/package.json in voxera-web — bump it there
+# before each release so installed apps see a newer version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "voxera-web branch / tag / sha to build from"
+        required: false
+        default: main
+
+permissions:
+  contents: write # create the Release + upload assets in this repo
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out Nova Desktop source from voxera-web (private)
+        uses: actions/checkout@v4
+        with:
+          repository: shirjeel-star/voxera-web
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        working-directory: nova-desktop
+        run: npm install
+
+      - name: Build & publish (electron-builder auto-detects the OS)
+        working-directory: nova-desktop
+        env:
+          # Built-in token — can create the Release + upload assets in THIS
+          # public repo, for free. electron-builder.yml's `publish` block points
+          # here (shirjeel-star/nova-desktop-releases).
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # ── macOS signing + notarization (add these repo secrets + uncomment
+          #    to ship notarized, auto-updatable Mac builds) ──
+          # CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          # CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          # APPLE_ID: ${{ secrets.APPLE_ID }}
+          # APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder --publish always
